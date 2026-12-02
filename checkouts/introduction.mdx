@@ -23,7 +23,7 @@ You can also integrate entirely via the **REST API** (`POST /api/v1/checkouts` a
 | --- | --- | --- |
 | **AR** | Bank transfer to your CVU/alias | Match **amount** + payer **8-digit DNI** on the inbound transfer |
 | **BR** | PIX QR / copia-e-cola | Provider inbound transaction + webhook; payer sees QR on hosted page |
-| **CL** | PayRetailers hosted iframe | Provider checkout URL; completion via provider webhook |
+| **CL** | ETPay session and widget | The payer opens `checkoutUrl`, which loads the ETPay widget. HG confirms completion with ETPay. `successUrl` is used only after payment is confirmed |
 | **BO** | QR payment | Provider inbound transaction + webhook; payer sees QR on hosted page |
 | **CO** | Hosted checkout | The payer opens `checkoutUrl`, completes payment, and returns to the HG success page. `successUrl` is used only after payment is confirmed. HG configures the available payment methods |
 
@@ -53,6 +53,6 @@ When a checkout changes state, HG.Cash can send a **`CHECKOUT`** webhook (`check
 ## Before you begin
 
 - **Access** to **Checkouts** in the dashboard (enabled per user; contact HG.cash if you do not see it)
-- An **operative** receiving account for the country (ARS + Urbana for AR, BRL PIX platform for BR, CL PayRetailers for CL, BOB for BO, COP for CO). **`Bloqueada`** or **`Cerrada`** accounts cannot be used for BR, CL, BO, or CO checkouts and return `403` with `ACCOUNT_NOT_OPERATIVE`.
+- An **operative** receiving account for the country (ARS + Urbana for AR, BRL PIX platform for BR, a CLP account with ETPay for CL, BOB for BO, COP for CO). **`Bloqueada`** or **`Cerrada`** accounts cannot be used for BR, CL, BO, or CO checkouts and return `403` with `ACCOUNT_NOT_OPERATIVE`.
 - **`successUrl`** on every create — where the payer is redirected after success
 - Optional **webhook signing secret** in account settings

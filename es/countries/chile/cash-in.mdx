@@ -1,49 +1,79 @@
 ---
 title: "Cash-in"
-description: "Páginas de pago alojadas para cuentas CLP en Chile"
+description: "Checkout alojado con ETPay para cuentas CLP en Chile"
 icon: "arrow-down-to-bracket"
 ---
 
 ## Resumen
 
-El cash-in en Chile usa **checkout alojado**: listar métodos de pago, crear una transacción entrante y redirigir al cliente a `checkoutUrl`.
+El cash-in en Chile usa una sesión de **ETPay** en un **checkout alojado**. Cree un checkout con `POST /api/v1/checkouts` y `country: "CL"`, y redirija al cliente a `checkoutUrl`. Esa página de HG.Cash carga el widget de ETPay y abre el marco de pago.
 
 La cuenta debe usar moneda **CLP** y país **CL**.
 
 ## Requisitos
 
 - Token Bearer con acceso a la cuenta CLP
-- Cuenta CLP en Chile habilitada para cash-in (contacte a HG.Cash si aún no ve métodos de pago)
+- Una cuenta CLP en Chile **operativa** que pueda abrir una sesión de ETPay. Otras cuentas devuelven `400` con `Account platform not supported for CL checkout`.
+- `successUrl` en cada creación. Es donde va el pagador después de confirmar el pago.
 
 ## Flujo
 
-1. `GET /api/v1/cl/payment-methods`
-2. `POST /api/v1/cl/transactions/inbound` con `paymentMethodId`, `amount` y `customer` (incluye `personalId` chileno)
-3. Redirigir a `checkoutUrl`
-4. Opcional: `GET /api/v1/cl/transactions/{id}/status` o `webhookUrl` — ver [Recepción de webhooks](/es/developers/receiving-webhooks)
+1. `POST /api/v1/checkouts` con `country: "CL"`, `amount`, `accountId` y `successUrl`.
+2. Redirigir al pagador a `checkoutUrl` de la respuesta.
+3. La página de `checkoutUrl` carga el widget de ETPay desde `https://product.etpay.com/cl/widget/etpay_funnel.js`. El `etpay_url` del widget es la URL de la sesión de ETPay, devuelta como `checkoutUrlProvider`.
+4. Cuando ETPay confirma el pago, el checkout pasa a `completed` y el pagador va a su `successUrl`. Use su [webhook](/es/developers/receiving-webhooks) para reaccionar al cambio.
 
-## Ejemplo
+## Reglas de la solicitud
+
+- `amount` debe ser un valor **entero positivo en CLP**. `10000` y `10000.00` son el mismo entero. `10.5` y `0` devuelven `400` con `Amount must be a positive integer CLP value` y no se crea ninguna transacción.
+- `payer.email` es **opcional**. Si lo envía, HG.Cash lo pasa a ETPay como `customer_email`. Si lo omite, `customer_email` es una cadena vacía.
+- `paymentMethodId` y `customer` no se envían en la sesión de ETPay.
+- `locale` es `es` o `en` y por defecto `es`. Define el segmento de idioma de `checkoutUrl` y de las páginas de retorno de ETPay.
+
+## Ejemplo de solicitud
 
 ```bash
-curl -X POST https://hg.cash/api/v1/cl/transactions/inbound \
+curl -X POST https://hg.cash/api/v1/checkouts \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "accountId": "YOUR_ACCOUNT_UUID",
-    "paymentMethodId": "PAYMENT_METHOD_UUID",
-    "amount": 10000,
-    "customer": {
-      "firstName": "Jane",
-      "lastName": "Doe",
-      "email": "jane@example.com",
-      "personalId": "123456789",
-      "ip": "203.0.113.10"
+    "country": "CL",
+    "amount": "10000.00",
+    "accountId": "550e8400-e29b-41d4-a716-446655440123",
+    "successUrl": "https://merchant.example/success",
+    "payer": {
+      "email": "payer@example.com"
     }
   }'
 ```
 
-La transacción inicia en `pending` y pasa a `done` cuando se confirma el pago.
+## Ejemplo de respuesta
+
+```json
+{
+  "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "publicToken": "public-token-cl",
+  "checkoutUrl": "https://hg.cash/es/checkout/public-token-cl",
+  "status": "pending",
+  "expiresAt": "2026-08-26T12:00:00.000Z",
+  "checkoutUrlProvider": "https://pmt-sandbox.etpay.com/session/session-token-abc"
+}
+```
+
+- `checkoutUrl` es la página de HG.Cash que carga el widget. Envíe al pagador aquí.
+- `checkoutUrlProvider` es la URL de la sesión de ETPay (`https://<payment-host>/session/<token>`).
+
+## Páginas de retorno
+
+ETPay devuelve al pagador a páginas de HG.Cash, no a sus URLs:
+
+- Pago completado: `/{locale}/checkout/{publicToken}/success`
+- Pago cancelado: `/{locale}/checkout/{publicToken}/cancel`
+
+Su `successUrl` **no** se envía a ETPay. HG.Cash lo usa solo después de confirmar el pago.
 
 ## Estado de la cuenta
 
-La cuenta origen debe estar **`Operativa`**. Las solicitudes contra cuentas **`Bloqueada`** o **`Cerrada`** devuelven `403` con `code: ACCOUNT_NOT_OPERATIVE`.
+La cuenta receptora debe estar **`Operativa`**. Las solicitudes contra cuentas **`Bloqueada`** o **`Cerrada`** devuelven `403` con `code: ACCOUNT_NOT_OPERATIVE`. Una cuenta **`Restringida`** devuelve `403` con `code: RESTRICTED`.
+
+Consulte [Checkouts](/es/checkouts/introduction) para los estados y el webhook `CHECKOUT`.
