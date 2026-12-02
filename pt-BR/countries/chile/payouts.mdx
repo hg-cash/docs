@@ -1,30 +1,130 @@
 ---
 title: "Payouts"
-description: "Saques bancários de contas CLP no Chile"
+description: "Saques bancários via Radar de contas CLP no Chile"
 icon: "arrow-up-from-bracket"
 ---
 
 ## Visão geral
 
-Crie payouts bancários com `POST /api/v1/cl/transactions/outbound` em contas **CLP no Chile**.
+Crie payouts bancários em contas **CLP no Chile** com `POST /api/v1/cl/transactions/outbound`. **Radar** é o rail de payout.
 
-Exige **saldo líquido** suficiente. A transação inicia em `processing` e conclui em `done` quando o payout é liquidado com sucesso.
+Exige **saldo do ledger** suficiente para cobrir o valor mais a taxa de saída da conta, depois de reservar outras transferências de saída em andamento e suas taxas projetadas. A transação inicia em `processing` enquanto o Radar está com a transferência e conclui quando o payout é liquidado (`done`).
 
-## Campos obrigatórios (Chile)
+## Campos da requisição
 
-- Beneficiário: `beneficiaryFirstName`, `beneficiaryLastName`, `email`, `documentType`, `documentNumber`
-- `payoutBeneficiaryTypeCode`: `person` ou `company`
-- Banco: `bankName` (código de 3 caracteres), `accountNumber`, `payoutAccountTypeCode`
-- `amount` em CLP
+| Campo | Obrigatório | Descrição |
+| --- | --- | --- |
+| `accountId` | Sim | UUID da conta CLP do Chile a debitar |
+| `amount` | Sim | Valor inteiro em CLP, maior que 0 e menor que 5.000.000. Uma string de dígitos é aceita e lida como esse inteiro |
+| `recipientName` | Sim | Nome do beneficiário |
+| `rut` | Sim | RUT do beneficiário **com hífen e sem pontos**, por exemplo `15380535-0`. O dígito verificador é um dígito ou `K` |
+| `accountNumber` | Sim | Conta bancária de destino. Caracteres não numéricos são removidos. O valor restante deve ter de 3 a 20 dígitos e não exatamente 4. **Não é o RUT.** Um RUT enviado aqui passa na validação e é rejeitado pelo banco |
+| `bankSBIFNumber` | Sim | Código de banco SBIF da tabela abaixo |
+| `email` | Não no Radar | E-mail do beneficiário. Obrigatório apenas para o [payout com ETPay](#payout-com-etpay) |
+| `messageToAddressee` | Não | Mensagem exibida ao beneficiário, no máximo 200 caracteres |
+| `webhookUrl` | Não | URL do seu servidor para notificações de status (veja [Recebimento de webhooks](/pt-BR/developers/receiving-webhooks)) |
+
+## Códigos de banco (SBIF)
+
+| Código | Banco |
+| --- | --- |
+| 001 | Banco de Chile |
+| 009 | Banco Internacional |
+| 012 | Banco del Estado |
+| 014 | Scotiabank |
+| 016 | Banco BCI / Mach |
+| 028 | Banco BICE |
+| 037 | Banco Santander |
+| 039 | Banco Itaú Corpbanca |
+| 049 | Banco Security |
+| 051 | Banco Falabella |
+| 053 | Banco Ripley |
+| 055 | Banco Consorcio |
+| 504 | Scotiabank Azul BBVA |
+| 672 | Coopeuch |
+| 729 | Prepago Los Héroes |
+| 730 | Tenpo |
+| 732 | Prepago Los Andes |
+| 738 | Global 66 |
+| 875 | MercadoPago |
+
+## Exemplo de requisição
+
+```bash
+curl -X POST https://hg.cash/api/v1/cl/transactions/outbound \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "accountId": "550e8400-e29b-41d4-a716-446655440123",
+    "amount": 1500,
+    "recipientName": "Bruce Wayne",
+    "rut": "15380535-0",
+    "email": "bruce.wayne@example.com",
+    "accountNumber": "3680210608",
+    "bankSBIFNumber": "037",
+    "messageToAddressee": "Invoice 1042",
+    "webhookUrl": "https://client.example.com/webhooks/cl-payout"
+  }'
+```
+
+## Exemplo de resposta
+
+`201 Created`:
+
+```json
+{
+  "id": "040eac5b-a998-4879-9d8a-05fd2a08c625",
+  "status": "processing"
+}
+```
+
+`status` costuma ser `processing` enquanto o Radar está com a transferência. Também pode ser `done` quando o Radar já informa a transferência como concluída, ou `cancelled` quando o Radar a rejeita.
+
+Se a conta ou o usuário do token tiver revisores de transação configurados, a resposta é `202` com `transactionRequestId` e `status: "awaiting_review"`. Nada é enviado e nenhum saldo é retido até que os revisores aprovem.
+
+## Payout com ETPay
+
+A ETPay é um rail de payout alternativo. Ela fica **desativada por padrão**. A HG.Cash executa payouts com ETPay somente para contas em que a flag por conta `etpay-payout-enabled` está ativa. A flag está desativada em Produção, então todas as contas usam o Radar.
+
+Quando a flag está ativa para uma conta:
+
+- O corpo tem os mesmos campos e os mesmos códigos de banco SBIF do Radar. O RUT vai com hífen e sem pontos.
+- `email` é **obrigatório**. Se você o omitir, a API retorna `400` com o campo `email` e a mensagem `Email is required`.
+- O corpo não tem campo `provider`. A HG.Cash escolhe o rail pela flag da conta.
+- A resposta de criação é `{ id, status: "processing" }`.
+
+Exemplo de corpo da requisição:
+
+```json
+{
+  "accountId": "550e8400-e29b-41d4-a716-446655440123",
+  "amount": 12,
+  "recipientName": "Bruce Wayne",
+  "rut": "15380535-0",
+  "email": "bruce@gmail.com",
+  "accountNumber": "3680210604",
+  "bankSBIFNumber": "037",
+  "messageToAddressee": "Pago correspondiente a semana 1",
+  "webhookUrl": "https://client.example.com/webhooks/cl-payout"
+}
+```
 
 ## Atualizações de status
 
 - Consulta: `GET /api/v1/cl/transactions/{id}/status`
-- `webhookUrl` opcional — veja [Recebimento de webhooks](/pt-BR/developers/receiving-webhooks)
+- `webhookUrl` opcional na requisição para notificações da HG ao seu servidor (veja [Recebimento de webhooks](/pt-BR/developers/receiving-webhooks))
 
 ## Ciclo do payout
 
-A HG.Cash expõe status normalizados (`pending`, `processing`, `done`, `expired`, `cancelled`, `reversed`). A criação de um payout do Chile pode retornar `processing`, `done` ou `cancelled`. Uma rejeição do provedor é `cancelled`. Use polling ou seu webhook para reagir às mudanças.
+A HG.Cash expõe status normalizados (`pending`, `processing`, `done`, `expired`, `cancelled`, `reversed`). A criação de um payout do Chile pode retornar `processing`, `done` ou `cancelled`. Uma rejeição do rail é `cancelled`. Use polling ou seu webhook para reagir às mudanças.
+
+## Erros
+
+- `400` — erro de validação
+- `403` — a conta não está operativa, está restrita (`code: RESTRICTED`) ou o chamador não tem acesso
+- `404` — conta não encontrada
+- `409` — saldo insuficiente
+- `502` — não foi possível concluir a operação de pagamento
 
 ## Status da conta
 
