@@ -1,30 +1,133 @@
 ---
 title: "Payouts"
-description: "Pagos salientes bancarios desde cuentas CLP en Chile"
+description: "Pagos salientes bancarios desde cuentas CLP en Chile con Radar"
 icon: "arrow-up-from-bracket"
 ---
 
 ## Resumen
 
-Cree payouts bancarios con `POST /api/v1/cl/transactions/outbound` desde cuentas **CLP en Chile**.
+Cree payouts bancarios desde cuentas **CLP en Chile** con `POST /api/v1/cl/transactions/outbound`.
 
-Requiere **saldo neto** suficiente. La transacción inicia en `processing` y finaliza en `done` cuando el payout se liquida correctamente.
+**Radar** es el riel de payouts. El payout de ETPay (Pago de Salida) es una alternativa que permanece desactivada salvo que HG.Cash la active para su cuenta. Vea [Payout de ETPay](#payout-de-etpay).
 
-## Campos obligatorios (Chile)
+La cuenta necesita saldo contable suficiente para cubrir el monto de la transferencia más la comisión de salida de la cuenta, después de reservar otras transferencias salientes en curso y sus comisiones proyectadas.
 
-- Beneficiario: `beneficiaryFirstName`, `beneficiaryLastName`, `email`, `documentType`, `documentNumber`
-- `payoutBeneficiaryTypeCode`: `person` o `company`
-- Banco: `bankName` (código de 3 caracteres), `accountNumber`, `payoutAccountTypeCode`
-- `amount` en CLP
+## Campos
+
+| Campo | Obligatorio | Descripción |
+| --- | --- | --- |
+| `accountId` | Sí | Cuenta CLP en Chile a debitar (UUID). |
+| `amount` | Sí | Monto entero en CLP, mayor que 0 y menor que 5.000.000. Una cadena de dígitos se lee como ese entero. |
+| `recipientName` | Sí | Nombre del beneficiario. |
+| `rut` | Sí | RUT del beneficiario con guion y **sin puntos**, por ejemplo `15380535-0`. El dígito verificador es un dígito o `K`. |
+| `accountNumber` | Sí | Cuenta bancaria de destino. Se eliminan los caracteres no numéricos. El valor restante debe tener de 3 a 20 dígitos y no puede tener exactamente 4. |
+| `bankSBIFNumber` | Sí | Código de banco SBIF de la tabla de [códigos de banco](#códigos-de-banco). |
+| `email` | No en Radar | Email del beneficiario. Obligatorio para el [payout de ETPay](#payout-de-etpay). |
+| `messageToAddressee` | No | Mensaje para el beneficiario, de hasta 200 caracteres. |
+| `webhookUrl` | No | Su URL para notificaciones de estado. Vea [Recepción de webhooks](/es/developers/receiving-webhooks). |
+
+<Warning>
+`accountNumber` es la cuenta bancaria de destino, no el RUT. Un RUT enviado como `accountNumber` pasa la validación y el banco lo rechaza.
+</Warning>
+
+## Códigos de banco
+
+| Código | Banco |
+| --- | --- |
+| 001 | Banco de Chile |
+| 009 | Banco Internacional |
+| 012 | Banco del Estado |
+| 014 | Scotiabank |
+| 016 | Banco BCI / Mach |
+| 028 | Banco BICE |
+| 037 | Banco Santander |
+| 039 | Banco Itaú Corpbanca |
+| 049 | Banco Security |
+| 051 | Banco Falabella |
+| 053 | Banco Ripley |
+| 055 | Banco Consorcio |
+| 504 | Scotiabank Azul BBVA |
+| 672 | Coopeuch |
+| 729 | Prepago Los Héroes |
+| 730 | Tenpo |
+| 732 | Prepago Los Andes |
+| 738 | Global 66 |
+| 875 | MercadoPago |
+
+## Ejemplo de solicitud
+
+```bash
+curl -X POST https://hg.cash/api/v1/cl/transactions/outbound \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "accountId": "550e8400-e29b-41d4-a716-446655440123",
+    "amount": 1500,
+    "recipientName": "Bruce Wayne",
+    "rut": "15380535-0",
+    "email": "bruce.wayne@example.com",
+    "accountNumber": "3680210608",
+    "bankSBIFNumber": "037",
+    "messageToAddressee": "Invoice 1042",
+    "webhookUrl": "https://client.example.com/webhooks/cl-payout"
+  }'
+```
+
+## Ejemplo de respuesta
+
+```json
+{
+  "id": "040eac5b-a998-4879-9d8a-05fd2a08c625",
+  "status": "processing"
+}
+```
+
+`processing` es el resultado habitual mientras Radar tiene la transferencia. El estado también puede ser `done` si Radar ya la reporta completa, o `cancelled` si Radar la rechaza.
+
+Si la cuenta o el usuario del token tienen revisores de transacciones, la solicitud devuelve `202` y el payout queda retenido para revisión. No se envía nada hasta que los revisores aprueben.
+
+## Payout de ETPay
+
+El payout de ETPay es una alternativa a Radar. Está **desactivado por defecto**, así que todas las cuentas usan Radar.
+
+- Solo se ejecuta cuando el flag por cuenta `etpay-payout-enabled` está activado. HG.Cash controla el flag.
+- La solicitud es la misma llamada `POST /api/v1/cl/transactions/outbound`. El cuerpo **no tiene campo `provider`**.
+- Se aplican los mismos códigos de banco y el RUT con guion.
+- `email` es **obligatorio**. Omitirlo devuelve `400` con el campo `email` y el mensaje `Email is required`.
+- La respuesta de creación es `{ id, status: processing }`.
+
+```json
+{
+  "accountId": "550e8400-e29b-41d4-a716-446655440123",
+  "amount": 12,
+  "recipientName": "Bruce Wayne",
+  "rut": "15380535-0",
+  "email": "bruce@gmail.com",
+  "accountNumber": "3680210604",
+  "bankSBIFNumber": "037",
+  "messageToAddressee": "Pago correspondiente a semana 1",
+  "webhookUrl": "https://client.example.com/webhooks/cl-payout"
+}
+```
 
 ## Actualizaciones de estado
 
 - Consulta: `GET /api/v1/cl/transactions/{id}/status`
-- `webhookUrl` opcional — ver [Recepción de webhooks](/es/developers/receiving-webhooks)
+- `webhookUrl` opcional en la solicitud para notificaciones de HG.Cash a su servidor (vea [Recepción de webhooks](/es/developers/receiving-webhooks))
 
 ## Ciclo del payout
 
 HG.Cash expone estados normalizados (`pending`, `processing`, `done`, `expired`, `cancelled`, `reversed`). La creación de un payout de Chile puede devolver `processing`, `done` o `cancelled`. Un rechazo del proveedor es `cancelled`. Use polling o su webhook para reaccionar a los cambios.
+
+## Errores
+
+| Código | Significado |
+| --- | --- |
+| `400` | Error de validación. |
+| `403` | La cuenta no está operativa, está restringida (`code: RESTRICTED`) o el llamador no tiene acceso. |
+| `404` | Cuenta no encontrada. |
+| `409` | Saldo insuficiente. |
+| `502` | No se pudo completar la operación de pago. |
 
 ## Estado de la cuenta
 
